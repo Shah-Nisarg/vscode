@@ -688,6 +688,31 @@ suite('FileEditTracker', () => {
 		});
 	});
 
+	test('records the kind of an edit from whether the file existed before and after it', async () => {
+		const emptyFile = URI.file('/workspace/empty.txt');
+		const deletedFile = URI.file('/workspace/deleted.txt');
+		await fileService.writeFile(deletedFile, VSBuffer.fromString('gone'));
+
+		await tracker.trackEditStart(emptyFile.fsPath);
+		await fileService.writeFile(emptyFile, VSBuffer.fromString(''));
+		await tracker.completeEdit(emptyFile.fsPath);
+		const created = await tracker.takeCompletedEdit('turn-1', 'tc-empty', emptyFile.fsPath, '', undefined, undefined, false);
+
+		await tracker.trackEditStart(deletedFile.fsPath);
+		await fileService.del(deletedFile);
+		await tracker.completeEdit(deletedFile.fsPath);
+		const deleted = await tracker.takeCompletedEdit('turn-1', 'tc-delete', deletedFile.fsPath, '', undefined, undefined, false);
+
+		const records = await db.getAllFileEdits();
+		assert.deepStrictEqual({
+			results: [created, deleted].map(edit => ({ before: !!edit?.before, after: !!edit?.after })),
+			records: records.map(r => [r.toolCallId, r.kind]),
+		}, {
+			results: [{ before: false, after: true }, { before: true, after: false }],
+			records: [['tc-empty', 'create'], ['tc-delete', 'delete']],
+		});
+	});
+
 	test('before and after content can be read from database', async () => {
 		await fileService.writeFile(URI.file('/workspace/file.ts'), VSBuffer.fromString('original'));
 

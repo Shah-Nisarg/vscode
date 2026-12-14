@@ -11,16 +11,16 @@ import { Disposable, DisposableStore, IDisposable } from '../../../../base/commo
 import { equals } from '../../../../base/common/objects.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { URI } from '../../../../base/common/uri.js';
-import { IFileService } from '../../../files/common/files.js';
+import { FileOperationResult, IFileService, toFileOperationResult } from '../../../files/common/files.js';
 import { ILogService } from '../../../log/common/log.js';
 import { IDiffComputeService, IOffsetEdit } from '../../common/diffComputeService.js';
 import { AttributedToolResultFileEditContent, FILE_EDIT_ATTRIBUTION_PROPERTY, IAgentEditAttributionService, IFileEditAttributionMarker } from '../../common/fileEditAttribution.js';
 import { ISessionDataService } from '../../common/sessionDataService.js';
-import { buildSessionDbUri } from '../../common/sessionDbUri.js';
-import { FileEditKind, ToolResultContentType, type ToolResultFileEditContent } from '../../common/state/sessionState.js';
+import { FileEditKind, type ToolResultFileEditContent } from '../../common/state/sessionState.js';
 import type { IAgentHostClientTelemetryContext } from '../../common/agentHostTelemetry.js';
 import { IAgentHostFileEditCoordinator } from '../agentHostFileEditCoordinator.js';
 import { getFileEditResourceKey } from '../fileEditPath.js';
+import { toToolResultFileEditContent } from '../fileEditToolResult.js';
 import { extractAiChunks } from './editChunkExtractor.js';
 import { IEditSurvivalReporterFactory } from './editSurvivalReporter.js';
 import { IEditArcReporterService } from './editArcReporter.js';
@@ -47,6 +47,7 @@ interface ICompletedEdit {
 	readonly beforeContent: VSBuffer;
 	readonly beforeExisted: boolean;
 	readonly afterContent: VSBuffer;
+	readonly afterExisted: boolean;
 	readonly toolInput: unknown;
 	readonly mode: string | undefined;
 	readonly lease: IDisposable;
@@ -200,6 +201,7 @@ export class FileEditTracker extends Disposable {
 				beforeContent: before.content,
 				beforeExisted: before.existed,
 				afterContent: after.content,
+				afterExisted: after.existed,
 				toolInput: pending.toolInput,
 				mode: pending.mode,
 				lease: pending.lease,
@@ -276,7 +278,8 @@ export class FileEditTracker extends Disposable {
 		const afterText = edit.afterContent.toString();
 		const completionTime = Date.now();
 
-		const isCreate = !edit.beforeExisted && afterBytes.length > 0;
+		const kind = edit.beforeExisted === edit.afterExisted ? FileEditKind.Edit : edit.afterExisted ? FileEditKind.Create : FileEditKind.Delete;
+		const isCreate = kind === FileEditKind.Create;
 
 		let addedLines: number | undefined;
 		let removedLines: number | undefined;
@@ -303,7 +306,7 @@ export class FileEditTracker extends Disposable {
 					turnId,
 					toolCallId,
 					filePath,
-					kind: isCreate ? FileEditKind.Create : FileEditKind.Edit,
+					kind,
 					beforeContent: beforeBytes,
 					afterContent: afterBytes,
 					addedLines,
@@ -319,19 +322,7 @@ export class FileEditTracker extends Disposable {
 		const autoTier = isThenable<string | undefined>(autoTierSnapshot) ? await autoTierSnapshot : autoTierSnapshot;
 		const storageUri = this._location.storage.toString();
 
-		const content: ToolResultFileEditContent = {
-			type: ToolResultContentType.FileEdit,
-			// A created file has no `before` side, so clients treat the edit as a creation and undo it by deleting the file.
-			before: isCreate ? undefined : {
-				uri: this._paths.toUri(filePath).toString(),
-				content: { uri: buildSessionDbUri(storageUri, toolCallId, filePath, 'before') },
-			},
-			after: {
-				uri: this._paths.toUri(filePath).toString(),
-				content: { uri: buildSessionDbUri(storageUri, toolCallId, filePath, 'after') },
-			},
-			diff: addedLines !== undefined ? { added: addedLines, removed: removedLines } : undefined,
-		};
+		const content = toToolResultFileEditContent(storageUri, { toolCallId, filePath, kind, addedLines, removedLines }, path => this._paths.toUri(path));
 		if (this._paths.toUri(filePath).scheme !== Schemas.file) {
 			return content;
 		}
@@ -424,7 +415,7 @@ export class FileEditTracker extends Disposable {
 			return { content: content.value, existed: true };
 		} catch (err) {
 			this._logService.trace(`[FileEditTracker] Could not read file for snapshot: ${filePath}`, err);
-			return { content: VSBuffer.fromString(''), existed: false };
+			return { content: VSBuffer.fromString(''), existed: toFileOperationResult(err) !== FileOperationResult.FILE_NOT_FOUND };
 		}
 	}
 }
