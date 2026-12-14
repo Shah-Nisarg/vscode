@@ -649,7 +649,7 @@ suite('FileEditTracker', () => {
 		});
 	}
 
-	test('Write to non-existent file records kind=create with removed=0', async () => {
+	test('Write to non-existent file records kind=create with removed=0 and no before side', async () => {
 		const services = new ServiceCollection();
 		services.set(ILogService, new NullLogService());
 		services.set(IFileService, fileService);
@@ -672,11 +672,15 @@ suite('FileEditTracker', () => {
 		const records = await db.getAllFileEdits();
 		const created = records.find(r => r.toolCallId === 'tc-create');
 		assert.deepStrictEqual({
+			hasBefore: !!fileEdit.before,
+			hasAfter: !!fileEdit.after,
 			diff: fileEdit.diff,
 			kind: created?.kind,
 			addedLines: created?.addedLines,
 			removedLines: created?.removedLines,
 		}, {
+			hasBefore: false,
+			hasAfter: true,
 			diff: { added: 1, removed: 0 },
 			kind: 'create',
 			addedLines: 1,

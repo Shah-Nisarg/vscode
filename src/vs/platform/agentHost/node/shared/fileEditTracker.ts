@@ -321,7 +321,8 @@ export class FileEditTracker extends Disposable {
 
 		const content: ToolResultFileEditContent = {
 			type: ToolResultContentType.FileEdit,
-			before: {
+			// A created file has no `before` side, so clients treat the edit as a creation and undo it by deleting the file.
+			before: isCreate ? undefined : {
 				uri: this._paths.toUri(filePath).toString(),
 				content: { uri: buildSessionDbUri(storageUri, toolCallId, filePath, 'before') },
 			},
